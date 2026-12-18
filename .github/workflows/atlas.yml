@@ -1,0 +1,60 @@
+name: Publish climate atlas
+on:
+  push:
+    branches: [main]
+    paths: ['build.py', 'atlas.template.html', '.github/workflows/atlas.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag
+        required: true
+        default: v1.0.0
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Check website files without downloading release data
+        run: |
+          python3 -m py_compile build.py
+          grep -q 'init(ATLAS_PAYLOAD)' atlas.template.html
+  atlas:
+    needs: check
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Fetch only the two versioned dashboard files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir data -p india_districts_2020.geojson -p india_climate_events.csv
+      - run: python3 build.py
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v4
